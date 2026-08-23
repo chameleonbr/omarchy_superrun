@@ -26,8 +26,12 @@ Item {
   property bool opened: false
   property string filterText: ""
   property int selectedIndex: 0
-  // Whether a row is highlighted at all. With nothing highlighted, Enter runs
-  // the typed line verbatim — which is the only way `code ~/notes` can work.
+  // Whether a row is highlighted at all. The top match is highlighted as soon
+  // as there is one, the way fzf does it: typing four letters of a name and
+  // pressing Enter has to run the command, not the four letters. Nothing is
+  // highlighted only when nothing matches, and then Enter runs the line
+  // verbatim — which is how a path or a one-off with no command of its own
+  // still works.
   property bool cursorActive: false
 
   property var commands: []
@@ -58,7 +62,6 @@ Item {
     root.opened = true
     root.filterText = ""
     root.selectedIndex = 0
-    root.cursorActive = false
     root.rebuildDisplay()
     // The list is scanned on open rather than kept: PATH changes when
     // something is installed, and a launcher that has not noticed is worse
@@ -90,10 +93,10 @@ Item {
 
     if (displayModel.count === 0) {
       root.selectedIndex = 0
-      root.cursorActive = false
     } else if (root.selectedIndex >= displayModel.count) {
       root.selectedIndex = displayModel.count - 1
     }
+    root.cursorActive = displayModel.count > 0
 
     Qt.callLater(function() {
       if (displayModel.count > 0) resultList.positionViewAtIndex(root.selectedIndex, ListView.Contain)
@@ -113,10 +116,10 @@ Item {
 
   function setFilter(nextFilter) {
     root.filterText = nextFilter
+    // Back to the top match on every keystroke: the list under the cursor has
+    // just changed, so keeping the old row number would leave the highlight on
+    // something nobody chose.
     root.selectedIndex = 0
-    // Typing un-highlights: the line being typed is the candidate until
-    // someone deliberately picks a row with the arrows or the mouse.
-    root.cursorActive = false
     root.rebuildDisplay()
   }
 

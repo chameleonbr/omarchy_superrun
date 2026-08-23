@@ -36,11 +36,13 @@ The plugin claims no keybinding of its own — that is the compositor's to give.
 | `Enter` | run the highlighted row, or the line as typed |
 | `Esc` | clear the filter, then close |
 
-Nothing is highlighted until you press an arrow or hover a row, and that is
-load-bearing: with no row highlighted, `Enter` runs exactly what you typed. It
-is what lets `code ~/notes` work at all — no command is named that, so the
-line itself has to be the command. Type a command name and arguments and both
-survive: picking `ffmpeg` from `ffm -i in.mp4` runs `ffmpeg -i in.mp4`.
+The top match is highlighted as soon as there is one, so four letters and
+`Enter` run the command rather than the four letters. When nothing matches,
+nothing is highlighted and `Enter` runs the line exactly as typed — which is
+how a full path, or a one-off with no command of its own, still works.
+
+Arguments survive either way: `ffm -i in.mp4` with `ffmpeg` highlighted runs
+`ffmpeg -i in.mp4`, and `code ~/notes` runs as written.
 
 ## How it matches
 
