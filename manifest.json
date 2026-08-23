@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "avila.superrun",
+  "name": "SuperRun",
+  "version": "1.0.0",
+  "author": "avila",
+  "description": "A Run box for everything on PATH: type a command, press Enter, it runs.",
+  "license": "MIT",
+  "homepage": "https://github.com/chameleonbr/omarchy_superrun",
+  "kinds": [
+    "overlay"
+  ],
+  "entryPoints": {
+    "overlay": "SuperRun.qml"
+  }
+}
