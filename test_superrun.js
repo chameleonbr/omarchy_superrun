@@ -127,6 +127,92 @@ check("an empty line launches nothing at all", () => {
   assert.strictEqual(launchCommand(null, true), null)
 })
 
+// ------------------------------------------------------- the terminal prefix
+
+check("a leading ! is a request, not part of the command", () => {
+  const parsed = parseQuery("!htop -d 5")
+  assert.strictEqual(parsed.terminal, true)
+  assert.strictEqual(parsed.body, "htop -d 5")
+  assert.strictEqual(parsed.word, "htop")
+  assert.strictEqual(parsed.rest, "-d 5")
+})
+
+check("! does not hide the command from the list", () => {
+  const list = ["htop", "hotplug-topo", "top", "ls"]
+  assert.deepStrictEqual(filterCommands(list, "!htop", 9), filterCommands(list, "htop", 9))
+  assert.deepStrictEqual(filterCommands(list, "!htop", 9), ["htop", "hotplug-topo"])
+  assert.strictEqual(commandWord("!  htop -d 5"), "htop")
+})
+
+check("! survives completion, or Tab would turn a terminal run into a silent one", () => {
+  assert.strictEqual(commandToRun("!hto", "htop"), "!htop")
+  assert.strictEqual(commandToRun("!hto -d 5", "htop"), "!htop -d 5")
+  assert.strictEqual(commandToRun("hto", "htop"), "htop")
+  assert.strictEqual(commandToRun("!", ""), "")
+})
+
+check("! launches through a terminal, and without it nothing changes", () => {
+  const plain = launchCommand("htop", false)
+  assert.deepStrictEqual(plain, ["sh", "-c", "htop"])
+
+  const script = launchCommand("!htop", false)
+  assert.strictEqual(script[0], "sh")
+  assert.ok(script[2].indexOf("$TERMINAL") > 0, "the user's terminal is asked for first")
+  assert.ok(script[2].indexOf("xdg-terminal-exec") > 0, "then the desktop's own answer")
+  assert.ok(script[4].indexOf("htop") === 0, "the command runs first and unwrapped")
+})
+
+check("the two terminal argument forms do not get swapped", () => {
+  const script = launchCommand("!htop", false)[2]
+  // `xdg-terminal-exec -e sh -c …` opens a terminal running a command called
+  // `-e`, so the case arm that keeps them apart has to be there.
+  assert.ok(/\*xdg-terminal-exec\)\s*exec "\$t" -- sh -c/.test(script),
+    "xdg-terminal-exec takes the command after --")
+  assert.ok(/\*\)\s*exec "\$t" -e sh -c/.test(script),
+    "every other terminal takes it after -e")
+})
+
+check("the terminal is held open, because a fast failure is the point", () => {
+  const inner = launchCommand("!nosuch", false)[4]
+  assert.ok(inner.indexOf("$?") > 0, "the exit code is shown")
+  assert.ok(inner.indexOf("read -r _") > 0, "and the window waits before closing")
+})
+
+check("uwsm still wraps whichever of the two it is", () => {
+  assert.deepStrictEqual(launchCommand("htop", true).slice(0, 2), ["uwsm-app", "--"])
+  assert.deepStrictEqual(launchCommand("!htop", true).slice(0, 2), ["uwsm-app", "--"])
+})
+
+// ---------------------------------------------------------- the preflight
+
+check("the preflight asks about the command, not the whole line", () => {
+  const command = preflightCommand("ffmpeg -i in.mp4 out.mkv")
+  assert.strictEqual(command[command.length - 1], "ffmpeg")
+  assert.strictEqual(preflightCommand("!htop")[preflightCommand("!htop").length - 1], "htop")
+})
+
+check("the preflight declines to guess", () => {
+  // Every one of these is a name the shell has to build before it exists, and
+  // a wrong answer here refuses a launch that would have worked.
+  for (const query of ["", "   ", "$(which ls)", "`ls`", "'my app'", "\"x\"", "foo*", "a|b"])
+    assert.strictEqual(preflightCommand(query), null, JSON.stringify(query))
+})
+
+check("each preflight code says something a person can act on", () => {
+  assert.strictEqual(preflightMessage(PREFLIGHT_MISSING, "nope"), "nope: not on PATH")
+  assert.strictEqual(preflightMessage(PREFLIGHT_NO_FILE, "~/a.AppImage"), "~/a.AppImage: no such file")
+  assert.ok(preflightMessage(PREFLIGHT_NOT_EXEC, "~/a.AppImage").indexOf("chmod +x") > 0)
+  // An unknown code has no opinion, and the caller launches anyway.
+  assert.strictEqual(preflightMessage(1, "ls"), null)
+  assert.strictEqual(preflightMessage(0, "ls"), null)
+})
+
+check("the preflight script expands ~ itself", () => {
+  const script = preflightCommand("~/Apps/x.AppImage")[2]
+  assert.ok(script.indexOf("$HOME") > 0, "a path the shell never saw needs ~ resolved here")
+  assert.ok(script.indexOf("eval") < 0, "and not by running the line a second time")
+})
+
 check("nothing privileged is ever built here", () => {
   const text = fs.readFileSync(__dirname + "/SuperRun.js", "utf8")
     + fs.readFileSync(__dirname + "/SuperRun.qml", "utf8")

@@ -74,11 +74,34 @@ function score(name, query) {
   return SCORE_SUBSEQUENCE + gaps * 100 + name.length
 }
 
+// A typed line taken apart once, because every other function here wants a
+// different piece of it: the leading `!`, the command name on its own, and the
+// arguments after it.
+//
+// `!` asks for a terminal. A command that prints, asks or fails is invisible
+// when it is launched detached — no tty, no output, no password prompt, no
+// exit code — so there has to be a way to say "give this one a window".
+var TERMINAL_PREFIX = "!"
+
+function parseQuery(query) {
+  var raw = String(query || "").trim()
+  var terminal = raw.charAt(0) === TERMINAL_PREFIX
+  var body = terminal ? raw.slice(1).replace(/^\s+/, "") : raw
+  var parts = body ? body.split(/\s+/) : []
+  return {
+    terminal: terminal,
+    body: body,
+    word: parts[0] || "",
+    rest: parts.slice(1).join(" ")
+  }
+}
+
 // The query with its arguments cut off: `ffmpeg -i x` is still looking for
 // `ffmpeg`, and matching the whole line against a command name would find
-// nothing at all the moment someone types a space.
+// nothing at all the moment someone types a space. The `!` goes too, so
+// `!htop` still finds `htop`.
 function commandWord(query) {
-  return String(query || "").trim().split(/\s+/)[0] || ""
+  return parseQuery(query).word
 }
 
 function filterCommands(commands, query, limit) {
@@ -109,11 +132,11 @@ function filterCommands(commands, query, limit) {
 // at all — no command is named that, so nothing is highlighted, so the line
 // itself is the command.
 function commandToRun(query, selected) {
-  if (selected) {
-    var rest = String(query || "").trim().split(/\s+/).slice(1).join(" ")
-    return rest ? selected + " " + rest : selected
-  }
-  return String(query || "").trim()
+  var parsed = parseQuery(query)
+  var line = parsed.body
+  if (selected) line = parsed.rest ? selected + " " + parsed.rest : selected
+  if (!line) return ""
+  return parsed.terminal ? TERMINAL_PREFIX + line : line
 }
 
 // Through `sh -c` so a Run box behaves like one: `~`, quotes, pipes and
@@ -121,10 +144,79 @@ function commandToRun(query, selected) {
 // where it exists so the process lands in the session's app slice and does
 // not die with the shell that spawned it.
 function launchCommand(text, uwsmAvailable) {
-  var line = String(text || "").trim()
-  if (!line) return null
-  var inner = ["sh", "-c", line]
+  var parsed = parseQuery(text)
+  if (!parsed.body) return null
+  var inner = parsed.terminal ? terminalArgv(parsed.body) : ["sh", "-c", parsed.body]
   return uwsmAvailable ? ["uwsm-app", "--"].concat(inner) : inner
+}
+
+// The terminal is chosen when the command runs, not here and not in a config
+// file. $TERMINAL first, so setting it is all anyone has to do; then
+// `xdg-terminal-exec`, which is what Omarchy points $TERMINAL at and the only
+// one of these that asks the desktop which terminal the user actually picked;
+// then the ones a machine is likely to have anyway.
+//
+// The two argument forms are not interchangeable: xdg-terminal-exec takes the
+// command after `--`, everything else takes it after `-e`. Sending `-e` to
+// xdg-terminal-exec opens a terminal running a command called `-e`.
+//
+// The window is held open after the command exits. A command that fails in a
+// tenth of a second is the whole reason `!` exists, and a terminal that closed
+// on exit would hide that failure exactly as thoroughly as no terminal at all.
+function terminalArgv(line) {
+  var script = line + '\nprintf "\\n[exit %s] press enter " "$?"\nread -r _'
+  return ["sh", "-c",
+    's="$1"; ' +
+    'for t in "$TERMINAL" xdg-terminal-exec alacritty ghostty kitty foot wezterm xterm; do ' +
+    '[ -n "$t" ] || continue; ' +
+    'command -v "$t" >/dev/null 2>&1 || continue; ' +
+    'case "$t" in ' +
+    '*xdg-terminal-exec) exec "$t" -- sh -c "$s";; ' +
+    '*) exec "$t" -e sh -c "$s";; ' +
+    'esac; ' +
+    'done; exit 127',
+    "omarchy-superrun", script]
+}
+
+// ----------------------------------------------------------- the preflight
+//
+// `execDetached` has no exit code and nowhere to put one, so a command that
+// does not exist dies with nobody watching: the panel closes, nothing opens,
+// and it reads as a launcher that does not launch. This asks the one question
+// that catches that — does the name resolve to something runnable — before the
+// panel commits to closing.
+//
+// It is not a guarantee that the command will succeed. It is the difference
+// between a wrong name and a silent one.
+
+var PREFLIGHT_MISSING = 3   // a bare name, not on PATH
+var PREFLIGHT_NO_FILE = 4   // a path, nothing there
+var PREFLIGHT_NOT_EXEC = 5  // a path, there, not executable
+
+function preflightCommand(text) {
+  var word = parseQuery(text).word
+  if (!word) return null
+  // Anything the shell would have to expand, quote or glob before it knows the
+  // name is left alone. Guessing wrong here refuses a launch that would have
+  // worked, which is a worse failure than the silent one being fixed.
+  if (/[$`'"\\*?\[\]{}()<>|&;]/.test(word)) return null
+  return ["sh", "-c",
+    'c="$1"; ' +
+    'case "$c" in "~/"*) c="$HOME/${c#"~/"}";; esac; ' +
+    'case "$c" in */*) ' +
+    '[ -e "$c" ] || exit 4; [ -x "$c" ] || exit 5; exit 0;; ' +
+    'esac; ' +
+    'command -v "$c" >/dev/null 2>&1 || exit 3',
+    "omarchy-superrun", word]
+}
+
+function preflightMessage(code, text) {
+  var word = parseQuery(text).word
+  if (!word) return null
+  if (code === PREFLIGHT_MISSING) return word + ": not on PATH"
+  if (code === PREFLIGHT_NO_FILE) return word + ": no such file"
+  if (code === PREFLIGHT_NOT_EXEC) return word + ": not executable — chmod +x it"
+  return null
 }
 
 function uwsmCheckCommand() {

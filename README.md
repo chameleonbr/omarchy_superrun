@@ -31,6 +31,7 @@ The plugin claims no keybinding of its own — that is the compositor's to give.
 | Key | What it does |
 |---|---|
 | any character | filters |
+| `!` first | run this one in a terminal |
 | `↑` `↓` | walk the list |
 | `Tab` | complete to the best match without running it |
 | `Enter` | run the highlighted row, or the line as typed |
@@ -43,6 +44,54 @@ how a full path, or a one-off with no command of its own, still works.
 
 Arguments survive either way: `ffm -i in.mp4` with `ffmpeg` highlighted runs
 `ffmpeg -i in.mp4`, and `code ~/notes` runs as written.
+
+## Commands that need a terminal
+
+A command launched from here has no terminal: no output, no prompt, no exit
+code, nowhere for `sudo` to ask for a password. That is right for `firefox` and
+wrong for `htop`.
+
+Start the line with `!` and it gets a window:
+
+```
+!htop
+!pacman -Syu
+!journalctl -u foo -n 50
+```
+
+The window stays open after the command exits and shows its exit code — a
+command that fails in a tenth of a second is the reason you asked for a window
+in the first place. Press Enter to close it.
+
+The terminal is `$TERMINAL` if it is set, then `xdg-terminal-exec` (which asks
+the desktop which terminal you actually chose), then whichever of `alacritty`,
+`ghostty`, `kitty`, `foot`, `wezterm` or `xterm` is installed.
+
+The `!` is a prefix, not part of the command: `!hto` still finds `htop`, `Tab`
+still completes it, and the `!` is still there afterwards.
+
+## When it will not run something
+
+`Enter` checks that the command resolves before the box closes. If it does not,
+the box stays open and says why:
+
+```
+nosuchcmd123: not on PATH
+~/Apps/Foo.AppImage: no such file
+~/Apps/Foo.AppImage: not executable — chmod +x it
+```
+
+This exists because the alternative is silence. A detached process has no exit
+code to report, so a typo used to close the box and open nothing, which reads
+as a launcher that does not launch.
+
+It is one question — does the name resolve — not a guarantee the command will
+succeed. A name the shell would have to build first (`$(…)`, backticks, quotes,
+a glob) is not checked at all: guessing wrong there would refuse a launch that
+would have worked, which is a worse failure than the one being fixed.
+
+Relative paths are worth knowing about: `./foo.AppImage` resolves against the
+shell process's working directory, not yours. Use `~/` or a full path.
 
 ## How it matches
 
@@ -74,7 +123,7 @@ something you just installed is exactly what you are most likely to reach for.
 ## Development
 
 ```bash
-node test_superrun.js     # 16 checks, no compositor, no shell, no PATH of its own
+node test_superrun.js     # 27 checks, no compositor, no shell, no PATH of its own
 omarchy plugin validate .
 ```
 

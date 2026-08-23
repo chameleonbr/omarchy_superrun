@@ -37,6 +37,12 @@ Item {
   property var commands: []
   property bool uwsm: true
 
+  // What the preflight found wrong with the last Enter. Set means the panel
+  // stayed open on purpose: the command did not resolve, and closing on a
+  // launch that never happened is the failure this exists to end.
+  property string errorText: ""
+  property string pendingLine: ""
+
   // The [menu] tokens, so a theme that styles the menu styles this too.
   property color background: Color.menu.background
   property color foreground: Color.menu.text
@@ -45,6 +51,7 @@ Item {
   property color scrim: Color.menu.scrim
   property color selectedBackground: Color.menu.selectedBackground
   property color selectedText: Color.menu.selectedText
+  property color errorForeground: Color.pick("menu.text-error", Color.urgent)
   readonly property int cornerRadius: Style.cornerRadius
   property string fontFamily: Style.font.menuFamily
   property int contentMargin: Style.spacing.panelPadding
@@ -62,6 +69,8 @@ Item {
     root.opened = true
     root.filterText = ""
     root.selectedIndex = 0
+    root.errorText = ""
+    root.pendingLine = ""
     root.rebuildDisplay()
     // The list is scanned on open rather than kept: PATH changes when
     // something is installed, and a launcher that has not noticed is worse
@@ -116,6 +125,8 @@ Item {
 
   function setFilter(nextFilter) {
     root.filterText = nextFilter
+    // The complaint was about a line that no longer exists.
+    root.errorText = ""
     // Back to the top match on every keystroke: the list under the cursor has
     // just changed, so keeping the old row number would leave the highlight on
     // something nobody chose.
@@ -133,8 +144,21 @@ Item {
   }
 
   function run(line) {
+    if (!Run.launchCommand(line, root.uwsm)) return
+    var check = Run.preflightCommand(line)
+    // Nothing worth checking — a quoted or expanded name — so it goes straight
+    // out, the way everything did before this check existed.
+    if (!check) { root.launch(line); return }
+    root.pendingLine = line
+    preflight.running = false
+    preflight.command = check
+    preflight.running = true
+  }
+
+  function launch(line) {
     var command = Run.launchCommand(line, root.uwsm)
     if (!command) return
+    root.errorText = ""
     root.dismiss()
     Quickshell.execDetached(command)
   }
@@ -149,6 +173,21 @@ Item {
       if (code !== 0) return
       root.commands = Run.parseCommands(scanned.text)
       if (root.opened) root.rebuildDisplay()
+    }
+  }
+
+  Process {
+    id: preflight
+    onExited: function(code) {
+      var line = root.pendingLine
+      root.pendingLine = ""
+      // The panel is already gone, or the query moved on while this ran.
+      if (!line || !root.opened) return
+      if (code === 0) { root.launch(line); return }
+      root.errorText = Run.preflightMessage(code, line) || ""
+      // Nothing recognisable came back, so this check has no opinion and must
+      // not be the reason a command did not run.
+      if (!root.errorText) root.launch(line)
     }
   }
 
@@ -252,7 +291,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             // Plain: what is drawn here is what the user typed.
             textFormat: Text.PlainText
-            text: root.filterText || "Run…"
+            text: root.filterText || "Run…   (! runs it in a terminal)"
             color: root.foreground
             opacity: root.filterText ? 1 : 0.58
             font.family: root.fontFamily
@@ -261,9 +300,24 @@ Item {
           }
         }
 
+        // Only present when there is something to say. A Column gives no
+        // spacing to an invisible child, so the list below gets the room back.
+        Text {
+          id: errorRow
+          width: parent.width
+          visible: root.errorText !== ""
+          textFormat: Text.PlainText
+          text: root.errorText
+          color: root.errorForeground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.body
+          elide: Text.ElideRight
+        }
+
         Item {
           width: parent.width
           height: parent.height - root.headerHeight - root.contentSpacing
+            - (errorRow.visible ? errorRow.height + root.contentSpacing : 0)
 
           ListView {
             id: resultList
@@ -316,7 +370,9 @@ Item {
 
           Text {
             anchors.centerIn: parent
-            visible: displayModel.count === 0 && root.filterText !== ""
+            // Not shown next to a refusal: "Enter runs it as typed" is the
+            // opposite of what just happened.
+            visible: displayModel.count === 0 && root.filterText !== "" && root.errorText === ""
             textFormat: Text.PlainText
             // Not an error: nothing on PATH is named that, and Enter will run
             // the line anyway. Saying so is the difference between a dead end
